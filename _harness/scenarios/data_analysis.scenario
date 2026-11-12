@@ -1,0 +1,6 @@
+PROMPT	You are a data analyst. Inspect the dataset step by step and report only what the tool output supports.
+ROUND	600	40	query ok -> rows=1200, cols=8
+ROUND	700	56	describe -> mean 42.1, std 9.3, 12 nulls
+ROUND	650	72	plot saved -> chart.png (1200x600)
+ROUND	900	48	summary -> revenue up 8.4% quarter over quarter
+ROUND	500	64	export -> report.csv written, 1200 rows

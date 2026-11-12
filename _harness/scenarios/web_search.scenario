@@ -1,0 +1,5 @@
+PROMPT	You are a research assistant. Answer the user's question by searching the web when you need facts.
+ROUND	800	64	Search results: The Eiffel Tower was completed in 1889 for the World's Fair.
+ROUND	800	72	Search results: It stands 330 metres tall including antennas.
+ROUND	700	80	Search results: Designed by Gustave Eiffel's engineering company.
+ROUND	600	96	Search results: It receives about 7 million visitors per year.

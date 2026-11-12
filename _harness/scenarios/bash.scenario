@@ -1,0 +1,7 @@
+PROMPT	You are a terminal assistant. Propose one short shell step at a time.
+ROUND	1200	48	ls -> README.md, src, tests
+ROUND	1100	56	cat README.md -> # Project. A small service.
+ROUND	1000	40	python -m pytest -q -> 3 passed in 1.2s
+ROUND	1300	64	git status -> nothing to commit, working tree clean
+ROUND	900	48	make -> build ok
+ROUND	800	56	echo done -> done

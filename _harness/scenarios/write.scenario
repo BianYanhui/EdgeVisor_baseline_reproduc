@@ -1,0 +1,4 @@
+PROMPT	You are a writing assistant. Draft the requested section, then revise it.
+ROUND	400	192	Draft accepted. Continue.
+ROUND	300	160	Tone is fine. Tighten the second paragraph.
+ROUND	250	128	Word count is within the target.

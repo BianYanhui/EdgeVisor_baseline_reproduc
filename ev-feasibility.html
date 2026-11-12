@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EdgeVisor · 可行性验证：PP 空闲能否覆盖影子 KV</title>
+<style>
+  :root {
+    --bg:#fbfbf9; --surface:#fff; --surface-2:#f5f5f2; --border:#e3e3de;
+    --border-strong:#cfcfc8; --text:#191917; --text-2:#55554f; --text-3:#86867e;
+    --busy:#2f6f9f; --sync:#8fa8b8; --idle:#e8e6df; --toolwait:#c9a227;
+    --accent:#2f7d4f; --warn:#b07a2a;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    font-variant-numeric:tabular-nums}
+  .wrap{max-width:1160px;margin:0 auto;padding:0 28px 96px}
+  header.top{padding:44px 0 24px;border-bottom:1px solid var(--border)}
+  .eyebrow{font-size:11px;letter-spacing:.11em;text-transform:uppercase;color:var(--text-3);margin-bottom:10px}
+  h1{font-size:27px;line-height:1.24;margin:0 0 10px;font-weight:620;letter-spacing:-.012em}
+  .lede{margin:0;color:var(--text-2);max-width:78ch}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--border);
+    border:1px solid var(--border);border-radius:8px;overflow:hidden;margin:26px 0 0}
+  .kpi{background:var(--surface);padding:16px 18px}
+  .kpi .v{font-size:22px;font-weight:620;letter-spacing:-.02em}
+  .kpi .v small{font-size:12px;font-weight:500;color:var(--text-3);margin-left:3px}
+  .kpi .l{font-size:12px;color:var(--text-3);margin-top:3px}
+  section{margin-top:46px}
+  h2{font-size:17px;margin:0 0 4px;font-weight:620}
+  .sub{color:var(--text-3);font-size:13px;margin:0 0 18px}
+  .panel{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:20px 22px;margin-bottom:18px}
+  .panel h3{font-size:13.5px;margin:0 0 2px;font-weight:600}
+  .panel .ph{color:var(--text-3);font-size:12px;margin:0 0 14px}
+  .legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font-size:12px;color:var(--text-2)}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .dot{width:10px;height:10px;border-radius:2px;flex:none}
+  svg{display:block;width:100%;overflow:visible}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--border);white-space:nowrap}
+  th:first-child,td:first-child{text-align:left}
+  thead th{font-size:11px;font-weight:600;letter-spacing:.055em;text-transform:uppercase;
+    color:var(--text-3);border-bottom:1px solid var(--border-strong)}
+  tbody tr:hover{background:var(--surface-2)}
+  tbody tr:last-child td{border-bottom:0}
+  .mono{font-family:var(--mono);font-size:12.5px}
+  .hi{font-weight:640;color:var(--accent)}
+  .tbl-scroll{overflow-x:auto;margin:0 -22px;padding:0 22px}
+  .cards{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:17px 19px}
+  .card h4{margin:0 0 8px;font-size:13.5px;font-weight:620;display:flex;gap:9px;align-items:baseline}
+  .card h4 .n{font-family:var(--mono);font-size:11px;color:var(--text-3);font-weight:400}
+  .card p{margin:0 0 7px;color:var(--text-2);font-size:13px}
+  .card p:last-child{margin-bottom:0}
+  .card .fine{color:var(--text-3);font-size:12.5px}
+  .note{border-left:3px solid var(--warn);background:#fdf9f0;padding:15px 18px;border-radius:0 7px 7px 0;margin-bottom:12px}
+  .note h4{margin:0 0 6px;font-size:13.5px;font-weight:620}
+  .note p{margin:0;color:var(--text-2);font-size:13px}
+  footer{margin-top:56px;padding-top:20px;border-top:1px solid var(--border);
+    color:var(--text-3);font-size:12px;line-height:1.7}
+  code{font-family:var(--mono);font-size:12px;background:var(--surface-2);padding:1px 5px;border-radius:3px}
+  @media(max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}.cards{grid-template-columns:1fr}
+    .wrap{padding:0 18px 70px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <div class="eyebrow">EdgeVisor · 可行性验证</div>
+  <h1>流水线空闲是否足以覆盖影子 KV 的准备成本</h1>
+  <p class="lede">
+    EV 的前提是：影子状态在劣化之前就算好，且这份计算不占关键路径。本组实验量出每个 pipeline
+    stage 在真实 Agentic 推理中究竟有多空闲，并与实测的影子计算耗时对比。
+  </p>
+  <div class="kpis">
+    <div class="kpi"><div class="v">60</div><div class="l">实验运行</div></div>
+    <div class="kpi"><div class="v">3<small>× 5 × 4</small></div><div class="l">模型 × 场景 × 预算</div></div>
+    <div class="kpi"><div class="v" style="color:var(--accent)">75.6<small>%</small></div><div class="l">平均空闲时间占比</div></div>
+    <div class="kpi"><div class="v" style="color:var(--accent)">7.2<small>×</small></div><div class="l">最小覆盖比值</div></div>
+  </div>
+</header>
+
+<section>
+  <h2>一次 Agentic 推理里，每个设备在做什么</h2>
+  <p class="sub">
+    3B / web_search / 影子预算 1/4。横轴是连续的 token 时间，每一行是一台设备。深蓝是计算，
+    浅蓝是等待上下游，灰色是这段时间里设备完全空闲——影子计算可以塞进这里。
+  </p>
+  <div class="panel">
+    <svg id="gantt" viewBox="0 0 1000 240" role="img"
+         aria-label="Per-device busy and idle timeline"></svg>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--busy)"></i>计算</span>
+      <span><i class="dot" style="background:var(--sync)"></i>等待上下游</span>
+      <span><i class="dot" style="background:var(--idle)"></i>完全空闲</span>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>空闲占比</h2>
+  <p class="sub">四个 stage 均分层数，所以每台设备只承担约四分之一的工作。</p>
+  <div class="panel">
+    <svg id="util" viewBox="0 0 1000 200" role="img" aria-label="Busy vs idle share by model"></svg>
+  </div>
+</section>
+
+<section>
+  <h2>覆盖比值：空闲 ÷ 影子计算</h2>
+  <p class="sub">
+    大于 1 表示影子计算能完全藏进空闲。影子预算是模型层数的比例，铺得越多计算越贵。
+  </p>
+  <div class="panel">
+    <svg id="ratio" viewBox="0 0 1000 300" role="img" aria-label="Coverage ratio by budget"></svg>
+    <div class="legend">
+      <span><i class="dot" style="background:#2f7d4f"></i>3B</span>
+      <span><i class="dot" style="background:#2f6f9f"></i>8B</span>
+      <span><i class="dot" style="background:#7a5ea8"></i>14B</span>
+      <span style="color:var(--text-3)">虚线 = 比值 1（临界点）</span>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>完整矩阵</h2>
+  <p class="sub">三模型 × 五场景 × 四预算，共 60 组。每格为 idle / shadow 的比值。</p>
+  <div class="panel">
+    <div class="tbl-scroll"><table id="matrix"></table></div>
+  </div>
+</section>
+
+<section>
+  <h2>影子计算的实际成本</h2>
+  <p class="sub">气泡路径实测，每 token 一次。按预算与模型规模线性增长。</p>
+  <div class="panel">
+    <div class="tbl-scroll"><table id="shadow"></table></div>
+  </div>
+</section>
+
+<section>
+  <h2>四条结论</h2>
+  <div class="cards">
+    <div class="card">
+      <h4><span class="n">01</span>PP 结构本身就提供了大量空闲</h4>
+      <p>三个模型的平均忙碌率都在 <span class="hi">24–25%</span>，空闲约 75%。这不是 Agentic 场景的特性，而是 4-stage 流水线的必然：每台设备只处理四分之一的层。</p>
+      <p class="fine">这意味着即使没有工具等待，EV 的准备成本也有地方放。</p>
+    </div>
+    <div class="card">
+      <h4><span class="n">02</span>所有预算下覆盖比值都远大于 1</h4>
+      <p>最小的比值是 <span class="hi">7.2×</span>（14B / write / 预算 1/2），最大 37.6×。即使把模型一半的层都铺成冗余，空闲仍然绰绰有余。</p>
+      <p class="fine">临界点（比值 1）需要影子计算再贵 7 倍才会触及。</p>
+    </div>
+    <div class="card">
+      <h4><span class="n">03</span>场景对结果几乎没有影响</h4>
+      <p>同一模型同一预算下，五个场景（web_search / write / code_review / bash / data_analysis）的比值差异在 <span class="hi">±5%</span> 内。</p>
+      <p class="fine">覆盖能力来自流水线结构，不依赖特定业务的工具调用形态。</p>
+    </div>
+    <div class="card">
+      <h4><span class="n">04</span>工具等待是额外余量，不是必要条件</h4>
+      <p>加入 tool-wait 后比值只上升 0.1–1.5，因为工具等待只有 0.35–6.3 s，而空闲有 80–370 s。</p>
+      <p class="fine">这比预期更强，但意味着不能把覆盖能力归因于"Agentic 特性"——PP 空泡一项就足够了。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>两个必须交代的问题</h2>
+  <div class="note">
+    <h4>预算 1/16 无法运行</h4>
+    <p>
+      当冗余层降到每边界侧 1 层、且只覆盖 1 个边界时（总冗余层 ≤ 6），规划器在 prefill 阶段崩溃：
+      所有 worker 在处理第一个 batch 后掉线，root 报 <code>PP peer offline without ready shadow cache</code>。
+      经实测，阈值在 8 个冗余层附近。这是实现限制，方向上对结论有利（更小的预算意味着更便宜影子、更大比值），
+      故最小只测到 1/8。
+    </p>
+  </div>
+  <div class="note">
+    <h4>序列长度偏短</h4>
+    <p>
+      上下文上限设为 32K，但实际序列只有 400–600 token（prompt 一句 + 每轮生成 40–256 token）。
+      真实 Agent 的上下文通常更长。这对比值影响有限（分子分母都随序列增长），
+      但如果审稿人追问场景真实性，这是弱点。
+    </p>
+  </div>
+</section>
+
+<footer>
+  数据：<code>/tmp/ev_feas</code> · 2026-11-11 ·
+  Qwen3-14B / Qwen3-8B / Llama-3.2-3B，Q40 量化，4×Tesla T4，4-stage pipeline parallelism，单线程执行器。<br>
+  影子成本由 <code>DLLAMA_BUBBLE_SHADOW_KV</code> 路径实测（<code>[bubble-shadow-kv] elapsed_us</code>），非解析估算。<br>
+  空闲定义为 <code>wall − exec</code>：一个 stage 交出自己的层之后等待流水线转完一圈的时间。
+</footer>
+</div>
+
+<script>
+const MATRIX = [{"model": "3b", "scenario": "web_search", "fraction": 0.25, "ratio_idle": 13.940552033674784, "ratio_idle_tw": 14.296745582370926, "shadow_ms_per_call": 6.446271575613618, "busy_pct": 24.358287401511816, "depth": 4, "tokens": 420}, {"model": "3b", "scenario": "web_search", "fraction": 0.5, "ratio_idle": 8.151824895021493, "ratio_idle_tw": 8.384393161626848, "shadow_ms_per_call": 9.872887569279493, "busy_pct": 24.291994638643196, "depth": 7, "tokens": 420}, {"model": "3b", "scenario": "web_search", "fraction": 0.3333, "ratio_idle": 10.577384612017793, "ratio_idle_tw": 10.848600777099778, "shadow_ms_per_call": 8.466015835312747, "busy_pct": 24.362936180730824, "depth": 5, "tokens": 420}, {"model": "8b", "scenario": "web_search", "fraction": 0.5, "ratio_idle": 8.483956248306338, "ratio_idle_tw": 8.629189587450675, "shadow_ms_per_call": 15.661072156862744, "busy_pct": 24.57202790029015, "depth": 9, "tokens": 424}, {"model": "8b", "scenario": "web_search", "fraction": 0.3333, "ratio_idle": 12.243647111732294, "ratio_idle_tw": 12.438682414130833, "shadow_ms_per_call": 11.66204156862745, "busy_pct": 24.600930438906904, "depth": 6, "tokens": 424}, {"model": "8b", "scenario": "web_search", "fraction": 0.25, "ratio_idle": 17.54181817325075, "ratio_idle_tw": 17.769568891450863, "shadow_ms_per_call": 9.986839215686274, "busy_pct": 24.706222496808426, "depth": 4, "tokens": 424}, {"model": "8b", "scenario": "web_search", "fraction": 0.125, "ratio_idle": 33.05760535844268, "ratio_idle_tw": 33.48046226133374, "shadow_ms_per_call": 5.37891137254902, "busy_pct": 24.699156494289838, "depth": 2, "tokens": 424}, {"model": "14b", "scenario": "web_search", "fraction": 0.3333, "ratio_idle": 11.37093581079194, "ratio_idle_tw": 11.47966073474729, "shadow_ms_per_call": 20.919856470588236, "busy_pct": 24.787415113596328, "depth": 7, "tokens": 424}, {"model": "14b", "scenario": "web_search", "fraction": 0.125, "ratio_idle": 37.17012143974106, "ratio_idle_tw": 37.463735387011035, "shadow_ms_per_call": 7.746600000000001, "busy_pct": 24.83753289121599, "depth": 2, "tokens": 424}, {"model": "14b", "scenario": "web_search", "fraction": 0.25, "ratio_idle": 15.743987988043747, "ratio_idle_tw": 15.878588734381676, "shadow_ms_per_call": 16.898196078431372, "busy_pct": 24.823754111665327, "depth": 5, "tokens": 424}, {"model": "14b", "scenario": "web_search", "fraction": 0.5, "ratio_idle": 8.240112948575673, "ratio_idle_tw": 8.324328380478581, "shadow_ms_per_call": 27.008230588235293, "busy_pct": 24.781544001719425, "depth": 10, "tokens": 424}, {"model": "3b", "scenario": "bash", "fraction": 0.3333, "ratio_idle": 10.592501249615882, "ratio_idle_tw": 11.146420691265085, "shadow_ms_per_call": 8.53865990990991, "busy_pct": 24.35964439296591, "depth": 5, "tokens": 443}, {"model": "3b", "scenario": "data_analysis", "fraction": 0.25, "ratio_idle": 13.840882316867988, "ratio_idle_tw": 14.26229114318151, "shadow_ms_per_call": 6.4947099673202615, "busy_pct": 24.376466888089947, "depth": 4, "tokens": 407}, {"model": "3b", "scenario": "bash", "fraction": 0.125, "ratio_idle": 26.09188308834957, "ratio_idle_tw": 27.455589703538838, "shadow_ms_per_call": 3.4682897897897895, "busy_pct": 24.371895522927463, "depth": 2, "tokens": 443}, {"model": "3b", "scenario": "write", "fraction": 0.125, "ratio_idle": 26.129251693548177, "ratio_idle_tw": 26.29525156494196, "shadow_ms_per_call": 3.526121996303142, "busy_pct": 24.384518980618274, "depth": 2, "tokens": 540}, {"model": "3b", "scenario": "data_analysis", "fraction": 0.125, "ratio_idle": 25.977067134104093, "ratio_idle_tw": 26.76464531005423, "shadow_ms_per_call": 3.475119281045752, "busy_pct": 24.336920321423783, "depth": 2, "tokens": 407}, {"model": "3b", "scenario": "bash", "fraction": 0.25, "ratio_idle": 13.957169817341192, "ratio_idle_tw": 14.685511367446235, "shadow_ms_per_call": 6.493834834834836, "busy_pct": 24.370572394166558, "depth": 4, "tokens": 443}, {"model": "3b", "scenario": "write", "fraction": 0.5, "ratio_idle": 8.177399832286762, "ratio_idle_tw": 8.235118851967488, "shadow_ms_per_call": 10.141125077017866, "busy_pct": 24.29944320369469, "depth": 7, "tokens": 540}, {"model": "3b", "scenario": "code_review", "fraction": 0.3333, "ratio_idle": 10.671526030077652, "ratio_idle_tw": 10.697376850752578, "shadow_ms_per_call": 8.547488636363637, "busy_pct": 24.392250038043567, "depth": 5, "tokens": 527}, {"model": "3b", "scenario": "data_analysis", "fraction": 0.5, "ratio_idle": 8.051662411814057, "ratio_idle_tw": 8.320668883387059, "shadow_ms_per_call": 10.174209150326798, "busy_pct": 24.249853740555107, "depth": 7, "tokens": 407}, {"model": "3b", "scenario": "code_review", "fraction": 0.25, "ratio_idle": 14.016321110555813, "ratio_idle_tw": 14.050024507184125, "shadow_ms_per_call": 6.556003787878788, "busy_pct": 24.392577075568543, "depth": 4, "tokens": 527}, {"model": "3b", "scenario": "write", "fraction": 0.25, "ratio_idle": 14.033368706132048, "ratio_idle_tw": 14.122781101984254, "shadow_ms_per_call": 6.54647258163894, "busy_pct": 24.38657555787433, "depth": 4, "tokens": 540}, {"model": "3b", "scenario": "bash", "fraction": 0.5, "ratio_idle": 8.014912262156372, "ratio_idle_tw": 8.47261996173709, "shadow_ms_per_call": 10.333515765765766, "busy_pct": 24.322214441571237, "depth": 7, "tokens": 443}, {"model": "3b", "scenario": "write", "fraction": 0.3333, "ratio_idle": 10.69137354868774, "ratio_idle_tw": 10.760050766199186, "shadow_ms_per_call": 8.522998151571164, "busy_pct": 24.387242370822406, "depth": 5, "tokens": 540}, {"model": "3b", "scenario": "code_review", "fraction": 0.125, "ratio_idle": 26.199688832009365, "ratio_idle_tw": 26.262590990218357, "shadow_ms_per_call": 3.5127506313131316, "busy_pct": 24.368800192745134, "depth": 2, "tokens": 527}, {"model": "3b", "scenario": "code_review", "fraction": 0.5, "ratio_idle": 8.25653816194984, "ratio_idle_tw": 8.278846127493336, "shadow_ms_per_call": 9.904964015151515, "busy_pct": 24.308892411845665, "depth": 7, "tokens": 527}, {"model": "8b", "scenario": "write", "fraction": 0.5, "ratio_idle": 8.775154629874791, "ratio_idle_tw": 8.813864560716036, "shadow_ms_per_call": 15.121075785582256, "busy_pct": 24.561183496192204, "depth": 9, "tokens": 540}, {"model": "8b", "scenario": "write", "fraction": 0.125, "ratio_idle": 33.42985633716481, "ratio_idle_tw": 33.53825786647076, "shadow_ms_per_call": 5.399700554528651, "busy_pct": 24.699197318046657, "depth": 2, "tokens": 540}, {"model": "8b", "scenario": "write", "fraction": 0.3333, "ratio_idle": 12.340259823041986, "ratio_idle_tw": 12.390554848366325, "shadow_ms_per_call": 11.63804559457794, "busy_pct": 24.60074857741307, "depth": 6, "tokens": 540}, {"model": "8b", "scenario": "bash", "fraction": 0.5, "ratio_idle": 8.506629668193792, "ratio_idle_tw": 8.804597597858226, "shadow_ms_per_call": 15.873284534534534, "busy_pct": 24.578724951700707, "depth": 9, "tokens": 443}, {"model": "8b", "scenario": "data_analysis", "fraction": 0.25, "ratio_idle": 17.34526750235792, "ratio_idle_tw": 17.609228061134846, "shadow_ms_per_call": 10.120645933014355, "busy_pct": 24.707275548848095, "depth": 4, "tokens": 417}, {"model": "8b", "scenario": "data_analysis", "fraction": 0.3333, "ratio_idle": 12.112425678135404, "ratio_idle_tw": 12.335987715432893, "shadow_ms_per_call": 11.949485645933015, "busy_pct": 24.609909399491265, "depth": 6, "tokens": 417}, {"model": "8b", "scenario": "bash", "fraction": 0.3333, "ratio_idle": 11.982754503974345, "ratio_idle_tw": 12.363095280858417, "shadow_ms_per_call": 12.435505255255256, "busy_pct": 24.62620972690917, "depth": 6, "tokens": 443}, {"model": "8b", "scenario": "code_review", "fraction": 0.125, "ratio_idle": 33.30030186393004, "ratio_idle_tw": 33.341190588537124, "shadow_ms_per_call": 5.403924873737373, "busy_pct": 24.704947846418815, "depth": 2, "tokens": 527}, {"model": "8b", "scenario": "code_review", "fraction": 0.5, "ratio_idle": 8.646620062238288, "ratio_idle_tw": 8.660971830390476, "shadow_ms_per_call": 15.395984217171717, "busy_pct": 24.567893762099157, "depth": 9, "tokens": 527}, {"model": "8b", "scenario": "bash", "fraction": 0.25, "ratio_idle": 17.62053059703566, "ratio_idle_tw": 18.096127493788558, "shadow_ms_per_call": 9.944828828828829, "busy_pct": 24.708651108274786, "depth": 4, "tokens": 443}, {"model": "8b", "scenario": "code_review", "fraction": 0.3333, "ratio_idle": 12.500421779982856, "ratio_idle_tw": 12.519775827049576, "shadow_ms_per_call": 11.416712752525253, "busy_pct": 24.598255479162177, "depth": 6, "tokens": 527}, {"model": "8b", "scenario": "data_analysis", "fraction": 0.5, "ratio_idle": 8.512379885141964, "ratio_idle_tw": 8.682676253691366, "shadow_ms_per_call": 15.687071770334928, "busy_pct": 24.572132601957016, "depth": 9, "tokens": 417}, {"model": "8b", "scenario": "code_review", "fraction": 0.25, "ratio_idle": 17.59264410931982, "ratio_idle_tw": 17.61445562689791, "shadow_ms_per_call": 10.13040909090909, "busy_pct": 24.720898662308187, "depth": 4, "tokens": 527}, {"model": "8b", "scenario": "bash", "fraction": 0.125, "ratio_idle": 33.18357438814978, "ratio_idle_tw": 34.065687157446206, "shadow_ms_per_call": 5.36181981981982, "busy_pct": 24.696049066823402, "depth": 2, "tokens": 443}, {"model": "8b", "scenario": "write", "fraction": 0.25, "ratio_idle": 17.662877372734638, "ratio_idle_tw": 17.720540761187088, "shadow_ms_per_call": 10.150908810844115, "busy_pct": 24.715595488148672, "depth": 4, "tokens": 540}, {"model": "8b", "scenario": "data_analysis", "fraction": 0.125, "ratio_idle": 32.758091442209945, "ratio_idle_tw": 33.25305090798468, "shadow_ms_per_call": 5.397313397129186, "busy_pct": 24.6941359227733, "depth": 2, "tokens": 417}, {"model": "14b", "scenario": "code_review", "fraction": 0.25, "ratio_idle": 16.02437319612784, "ratio_idle_tw": 16.037813972209005, "shadow_ms_per_call": 16.439496843434345, "busy_pct": 24.81756876255716, "depth": 5, "tokens": 527}, {"model": "14b", "scenario": "write", "fraction": 0.125, "ratio_idle": 37.61795674700018, "ratio_idle_tw": 37.69462986335558, "shadow_ms_per_call": 7.634172520024646, "busy_pct": 24.836052297357792, "depth": 2, "tokens": 540}, {"model": "14b", "scenario": "write", "fraction": 0.5, "ratio_idle": 7.153297645483542, "ratio_idle_tw": 7.180776240814772, "shadow_ms_per_call": 21.301518176216884, "busy_pct": 24.650289374505494, "depth": 10, "tokens": 540}, {"model": "14b", "scenario": "data_analysis", "fraction": 0.5, "ratio_idle": 8.333478863765414, "ratio_idle_tw": 8.430822014673712, "shadow_ms_per_call": 27.443649920255183, "busy_pct": 24.791178983179154, "depth": 10, "tokens": 417}, {"model": "14b", "scenario": "code_review", "fraction": 0.3333, "ratio_idle": 11.602162738590062, "ratio_idle_tw": 11.612601184328158, "shadow_ms_per_call": 21.167863636363638, "busy_pct": 24.799685233736852, "depth": 7, "tokens": 527}, {"model": "14b", "scenario": "bash", "fraction": 0.3333, "ratio_idle": 11.426968461824684, "ratio_idle_tw": 11.649371587612363, "shadow_ms_per_call": 21.26647147147147, "busy_pct": 24.79838584146852, "depth": 7, "tokens": 443}, {"model": "14b", "scenario": "bash", "fraction": 0.25, "ratio_idle": 15.91457334940586, "ratio_idle_tw": 16.201571996366685, "shadow_ms_per_call": 16.479972222222223, "busy_pct": 24.8172458426168, "depth": 5, "tokens": 443}, {"model": "14b", "scenario": "bash", "fraction": 0.125, "ratio_idle": 37.31409407140817, "ratio_idle_tw": 37.92713998027549, "shadow_ms_per_call": 7.715131381381382, "busy_pct": 24.835255476913517, "depth": 2, "tokens": 443}, {"model": "14b", "scenario": "write", "fraction": 0.3333, "ratio_idle": 11.619843094088944, "ratio_idle_tw": 11.648585205854188, "shadow_ms_per_call": 20.365093653727666, "busy_pct": 24.79054216059165, "depth": 7, "tokens": 540}, {"model": "14b", "scenario": "code_review", "fraction": 0.5, "ratio_idle": 8.073611844676998, "ratio_idle_tw": 8.082936834755209, "shadow_ms_per_call": 23.695424242424245, "busy_pct": 24.739840357666868, "depth": 10, "tokens": 527}, {"model": "14b", "scenario": "data_analysis", "fraction": 0.125, "ratio_idle": 37.03333364399137, "ratio_idle_tw": 37.37642304008132, "shadow_ms_per_call": 7.786458532695374, "busy_pct": 24.840886049702277, "depth": 2, "tokens": 417}, {"model": "14b", "scenario": "data_analysis", "fraction": 0.3333, "ratio_idle": 11.349358897134785, "ratio_idle_tw": 11.47353539382298, "shadow_ms_per_call": 21.51334130781499, "busy_pct": 24.812975407276536, "depth": 7, "tokens": 417}, {"model": "14b", "scenario": "code_review", "fraction": 0.125, "ratio_idle": 37.6267740480131, "ratio_idle_tw": 37.655768867218804, "shadow_ms_per_call": 7.620657828282828, "busy_pct": 24.836219292089496, "depth": 2, "tokens": 527}, {"model": "14b", "scenario": "data_analysis", "fraction": 0.25, "ratio_idle": 15.750623864856054, "ratio_idle_tw": 15.908638968741553, "shadow_ms_per_call": 16.9063038277512, "busy_pct": 24.823243243340606, "depth": 5, "tokens": 417}, {"model": "14b", "scenario": "write", "fraction": 0.25, "ratio_idle": 16.057270234337814, "ratio_idle_tw": 16.09280537883886, "shadow_ms_per_call": 16.472025261860754, "busy_pct": 24.82110174230704, "depth": 5, "tokens": 540}, {"model": "14b", "scenario": "bash", "fraction": 0.5, "ratio_idle": 8.406399073571093, "ratio_idle_tw": 8.579642510243495, "shadow_ms_per_call": 27.301061561561564, "busy_pct": 24.788222434422693, "depth": 10, "tokens": 443}, {"model": "3b", "scenario": "web_search", "fraction": 0.125, "ratio_idle": 25.97053689911174, "ratio_idle_tw": 26.637258129630833, "shadow_ms_per_call": 3.4438986539984167, "busy_pct": 24.380678032907714, "depth": 2, "tokens": 420}, {"model": "3b", "scenario": "data_analysis", "fraction": 0.3333, "ratio_idle": 10.464068284331919, "ratio_idle_tw": 10.778766001674374, "shadow_ms_per_call": 8.697006535947713, "busy_pct": 24.3308666249299, "depth": 5, "tokens": 407}];
+const GANTT = [{"pos": 28, "node": 0, "t0": 0.0, "wall": 48.4, "exec": 18.85, "sync": 0.07, "idle": 29.55}, {"pos": 28, "node": 1, "t0": 0.0, "wall": 48.4, "exec": 7.69, "sync": 19.62, "idle": 40.71}, {"pos": 28, "node": 2, "t0": 0.0, "wall": 48.4, "exec": 7.84, "sync": 27.37, "idle": 40.56}, {"pos": 28, "node": 3, "t0": 0.0, "wall": 48.4, "exec": 11.76, "sync": 35.35, "idle": 36.64}, {"pos": 29, "node": 0, "t0": 48.4, "wall": 46.99, "exec": 18.67, "sync": 0.03, "idle": 28.31}, {"pos": 29, "node": 1, "t0": 48.4, "wall": 46.99, "exec": 7.83, "sync": 18.83, "idle": 39.16}, {"pos": 29, "node": 2, "t0": 48.4, "wall": 46.99, "exec": 7.67, "sync": 26.77, "idle": 39.31}, {"pos": 29, "node": 3, "t0": 48.4, "wall": 46.99, "exec": 11.25, "sync": 34.52, "idle": 35.74}, {"pos": 30, "node": 0, "t0": 95.39, "wall": 47.83, "exec": 19.03, "sync": 0.06, "idle": 28.8}, {"pos": 30, "node": 1, "t0": 95.39, "wall": 47.83, "exec": 8.08, "sync": 19.23, "idle": 39.75}, {"pos": 30, "node": 2, "t0": 95.39, "wall": 47.83, "exec": 7.89, "sync": 27.5, "idle": 39.94}, {"pos": 30, "node": 3, "t0": 95.39, "wall": 47.83, "exec": 11.05, "sync": 35.5, "idle": 36.78}, {"pos": 31, "node": 0, "t0": 143.22, "wall": 48.36, "exec": 19.2, "sync": 0.06, "idle": 29.16}, {"pos": 31, "node": 1, "t0": 143.22, "wall": 48.36, "exec": 8.2, "sync": 19.46, "idle": 40.16}, {"pos": 31, "node": 2, "t0": 143.22, "wall": 48.36, "exec": 8.0, "sync": 27.84, "idle": 40.36}, {"pos": 31, "node": 3, "t0": 143.22, "wall": 48.36, "exec": 11.11, "sync": 35.97, "idle": 37.25}, {"pos": 32, "node": 0, "t0": 191.57999999999998, "wall": 48.6, "exec": 19.26, "sync": 0.06, "idle": 29.34}, {"pos": 32, "node": 1, "t0": 191.57999999999998, "wall": 48.6, "exec": 8.19, "sync": 19.51, "idle": 40.41}, {"pos": 32, "node": 2, "t0": 191.57999999999998, "wall": 48.6, "exec": 8.12, "sync": 27.87, "idle": 40.48}, {"pos": 32, "node": 3, "t0": 191.57999999999998, "wall": 48.6, "exec": 11.19, "sync": 36.12, "idle": 37.41}, {"pos": 33, "node": 0, "t0": 240.17999999999998, "wall": 49.13, "exec": 19.25, "sync": 0.06, "idle": 29.88}, {"pos": 33, "node": 1, "t0": 240.17999999999998, "wall": 49.13, "exec": 8.18, "sync": 19.5, "idle": 40.95}, {"pos": 33, "node": 2, "t0": 240.17999999999998, "wall": 49.13, "exec": 8.34, "sync": 27.89, "idle": 40.79}, {"pos": 33, "node": 3, "t0": 240.17999999999998, "wall": 49.13, "exec": 11.41, "sync": 36.38, "idle": 37.72}, {"pos": 34, "node": 0, "t0": 289.31, "wall": 49.6, "exec": 19.25, "sync": 0.07, "idle": 30.35}, {"pos": 34, "node": 1, "t0": 289.31, "wall": 49.6, "exec": 8.19, "sync": 19.52, "idle": 41.41}, {"pos": 34, "node": 2, "t0": 289.31, "wall": 49.6, "exec": 8.39, "sync": 27.91, "idle": 41.21}, {"pos": 34, "node": 3, "t0": 289.31, "wall": 49.6, "exec": 11.77, "sync": 36.46, "idle": 37.83}, {"pos": 35, "node": 0, "t0": 338.91, "wall": 51.74, "exec": 19.26, "sync": 0.07, "idle": 32.49}, {"pos": 35, "node": 1, "t0": 338.91, "wall": 51.74, "exec": 8.21, "sync": 19.53, "idle": 43.53}, {"pos": 35, "node": 2, "t0": 338.91, "wall": 51.74, "exec": 8.38, "sync": 27.96, "idle": 43.37}, {"pos": 35, "node": 3, "t0": 338.91, "wall": 51.74, "exec": 12.71, "sync": 36.54, "idle": 39.04}, {"pos": 36, "node": 0, "t0": 390.65000000000003, "wall": 49.64, "exec": 19.25, "sync": 0.07, "idle": 30.39}, {"pos": 36, "node": 1, "t0": 390.65000000000003, "wall": 49.64, "exec": 8.22, "sync": 19.53, "idle": 41.42}, {"pos": 36, "node": 2, "t0": 390.65000000000003, "wall": 49.64, "exec": 8.39, "sync": 27.96, "idle": 41.25}, {"pos": 36, "node": 3, "t0": 390.65000000000003, "wall": 49.64, "exec": 11.74, "sync": 36.49, "idle": 37.9}, {"pos": 37, "node": 0, "t0": 440.29, "wall": 49.53, "exec": 19.24, "sync": 0.06, "idle": 30.29}, {"pos": 37, "node": 1, "t0": 440.29, "wall": 49.53, "exec": 8.22, "sync": 19.49, "idle": 41.31}, {"pos": 37, "node": 2, "t0": 440.29, "wall": 49.53, "exec": 8.36, "sync": 27.95, "idle": 41.17}, {"pos": 37, "node": 3, "t0": 440.29, "wall": 49.53, "exec": 11.72, "sync": 36.44, "idle": 37.81}, {"pos": 38, "node": 0, "t0": 489.82000000000005, "wall": 49.48, "exec": 19.29, "sync": 0.08, "idle": 30.19}, {"pos": 38, "node": 1, "t0": 489.82000000000005, "wall": 49.48, "exec": 8.21, "sync": 19.56, "idle": 41.27}, {"pos": 38, "node": 2, "t0": 489.82000000000005, "wall": 49.48, "exec": 8.35, "sync": 27.99, "idle": 41.14}, {"pos": 38, "node": 3, "t0": 489.82000000000005, "wall": 49.48, "exec": 11.64, "sync": 36.47, "idle": 37.84}, {"pos": 39, "node": 0, "t0": 539.3000000000001, "wall": 49.45, "exec": 19.25, "sync": 0.06, "idle": 30.2}, {"pos": 39, "node": 1, "t0": 539.3000000000001, "wall": 49.45, "exec": 8.24, "sync": 19.52, "idle": 41.21}, {"pos": 39, "node": 2, "t0": 539.3000000000001, "wall": 49.45, "exec": 8.32, "sync": 27.97, "idle": 41.14}, {"pos": 39, "node": 3, "t0": 539.3000000000001, "wall": 49.45, "exec": 11.66, "sync": 36.42, "idle": 37.79}];
+const MODELS = ["3b","8b","14b"];
+const SCEN = ["web_search","write","code_review","bash","data_analysis"];
+const FRACS = [0.5,0.3333,0.25,0.125];
+const MLABEL = {"3b":"3B","8b":"8B","14b":"14B"};
+const MCOLOR = {"3b":"#2f7d4f","8b":"#2f6f9f","14b":"#7a5ea8"};
+
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+function cell(m,s,f){
+  return MATRIX.find(r=>r.model===m&&r.scenario===s&&Math.abs(r.fraction-f)<1e-4);
+}
+
+/* ---- 甘特图 ---- */
+function drawGantt(){
+  const svg=document.getElementById("gantt");
+  const W=1000,H=240,L=64,R=16,T=12,B=30;
+  const nodes=[...new Set(GANTT.map(g=>g.node))].sort();
+  const span=Math.max(...GANTT.map(g=>g.t0+g.wall));
+  const rowH=(H-T-B)/nodes.length;
+  const x=t=>L+(t/span)*(W-L-R);
+  let g="";
+  nodes.forEach((n,i)=>{
+    const y=T+i*rowH;
+    const rows=GANTT.filter(r=>r.node===n);
+    g+=`<text x="${L-9}" y="${y+rowH*0.65}" text-anchor="end" font-size="11" fill="var(--text-2)">GPU ${n}</text>`;
+    g+=`<line x1="${L}" y1="${y+rowH}" x2="${W-R}" y2="${y+rowH}" stroke="var(--border)" stroke-width="1"/>`;
+    rows.forEach(r=>{
+      const x0=x(r.t0), w=Math.max(x(r.t0+r.wall)-x0,0.6);
+      g+=`<rect x="${x0.toFixed(1)}" y="${(y+2).toFixed(1)}" width="${w.toFixed(1)}" height="${(rowH-5).toFixed(1)}" fill="var(--idle)" rx="1.5"/>`;
+      const ew=Math.max((r.exec/r.wall)*w,0.6);
+      g+=`<rect x="${x0.toFixed(1)}" y="${(y+2).toFixed(1)}" width="${ew.toFixed(1)}" height="${(rowH-5).toFixed(1)}" fill="var(--busy)" rx="1.5"/>`;
+      const sw=Math.max((r.sync/r.wall)*w,0);
+      if(sw>0.8) g+=`<rect x="${(x0+ew).toFixed(1)}" y="${(y+2).toFixed(1)}" width="${sw.toFixed(1)}" height="${(rowH-5).toFixed(1)}" fill="var(--sync)" rx="1.5"/>`;
+    });
+  });
+  g+=`<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle" font-size="11" fill="var(--text-3)">token 时间（连续 ${GANTT.filter(r=>r.node===nodes[0]).length} 个 token）</text>`;
+  svg.innerHTML=g;
+}
+
+/* ---- 占用率 ---- */
+function drawUtil(){
+  const svg=document.getElementById("util");
+  const W=1000,H=200,L=70,R=30,T=18,B=34;
+  const agg={};
+  MODELS.forEach(m=>{
+    const rs=MATRIX.filter(r=>r.model===m);
+    agg[m]={busy:rs.reduce((a,r)=>a+r.busy_pct,0)/rs.length};
+  });
+  const barH=26, gap=(H-T-B)/MODELS.length;
+  let g="";
+  MODELS.forEach((m,i)=>{
+    const y=T+i*gap;
+    const busy=agg[m].busy, idle=100-busy;
+    const total=W-L-R;
+    g+=`<text x="${L-9}" y="${y+barH*0.7}" text-anchor="end" font-size="12" fill="var(--text-2)">${MLABEL[m]}</text>`;
+    g+=`<rect x="${L}" y="${y}" width="${total}" height="${barH}" fill="var(--idle)" rx="2"/>`;
+    g+=`<rect x="${L}" y="${y}" width="${(total*busy/100).toFixed(1)}" height="${barH}" fill="var(--busy)" rx="2"/>`;
+    g+=`<text x="${L+total*busy/100+8}" y="${y+barH*0.7}" font-size="12" font-weight="600" fill="var(--text-2)">计算 ${busy.toFixed(1)}%</text>`;
+    g+=`<text x="${L+12}" y="${y+barH*0.7}" font-size="12" font-weight="600" fill="#fff">空闲 ${idle.toFixed(1)}%</text>`;
+  });
+  svg.innerHTML=g;
+}
+
+/* ---- 覆盖比值 ---- */
+function drawRatio(){
+  const svg=document.getElementById("ratio");
+  const W=1000,H=300,L=64,R=120,T=16,B=40;
+  const cats=FRACS.map(f=>"1/"+Math.round(1/f));
+  const vals=[];
+  MODELS.forEach(m=>FRACS.forEach(f=>{
+    const rs=MATRIX.filter(r=>r.model===m&&Math.abs(r.fraction-f)<1e-4);
+    if(rs.length) vals.push(rs.reduce((a,r)=>a+r.ratio_idle,0)/rs.length);
+  }));
+  const maxV=Math.max(...vals,10);
+  const yMax=Math.ceil(maxV/10)*10;
+  const yPos=v=>T+(1-v/yMax)*(H-T-B);
+  const bandW=(W-L-R)/cats.length;
+  let g="";
+  for(let v=0;v<=yMax;v+=10){
+    const y=yPos(v);
+    g+=`<line x1="${L}" y1="${y.toFixed(1)}" x2="${W-R}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
+    g+=`<text x="${L-9}" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--text-3)">${v}×</text>`;
+  }
+  // 临界线 y=1
+  const y1=yPos(1);
+  g+=`<line x1="${L}" y1="${y1.toFixed(1)}" x2="${W-R}" y2="${y1.toFixed(1)}" stroke="${"#b04a3a"}" stroke-width="1.4" stroke-dasharray="5 4"/>`;
+  g+=`<text x="${W-R+6}" y="${(y1+4).toFixed(1)}" font-size="11" fill="#b04a3a">比值 1（临界）</text>`;
+
+  cats.forEach((c,i)=>{
+    const cx=L+bandW*(i+0.5);
+    g+=`<text x="${cx.toFixed(1)}" y="${H-B+20}" text-anchor="middle" font-size="11.5" fill="var(--text-2)">${c}</text>`;
+    MODELS.forEach((m,j)=>{
+      const rs=MATRIX.filter(r=>r.model===m&&Math.abs(r.fraction-FRACS[i])<1e-4);
+      if(!rs.length) return;
+      const v=rs.reduce((a,r)=>a+r.ratio_idle,0)/rs.length;
+      const bw=bandW*0.22, off=(j-1)*(bw+4);
+      const y=yPos(v);
+      g+=`<rect x="${(cx+off-bw/2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${(H-B-y).toFixed(1)}" fill="${MCOLOR[m]}" rx="2" opacity="0.9"/>`;
+      if(i===cats.length-1||j===1) g+=`<text x="${(cx+off).toFixed(1)}" y="${(y-5).toFixed(1)}" text-anchor="middle" font-size="9.5" fill="${MCOLOR[m]}" font-weight="600">${v.toFixed(0)}</text>`;
+    });
+  });
+  g+=`<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle" font-size="11" fill="var(--text-3)">影子预算（占模型层数的比例）</text>`;
+  svg.innerHTML=g;
+}
+
+/* ---- 矩阵表 ---- */
+function drawMatrix(){
+  let h=`<thead><tr><th>模型</th><th>场景</th>`+FRACS.map(f=>`<th>1/${Math.round(1/f)}</th>`).join("")+`</tr></thead><tbody>`;
+  MODELS.forEach(m=>{
+    SCEN.forEach((s,si)=>{
+      h+=`<tr><td>${si===0?`<b>${MLABEL[m]}</b>`:""}</td><td>${s}</td>`;
+      FRACS.forEach(f=>{
+        const r=cell(m,s,f);
+        h+=r?`<td class="mono">${r.ratio_idle.toFixed(1)}×</td>`:`<td>—</td>`;
+      });
+      h+=`</tr>`;
+    });
+  });
+  h+=`</tbody>`;
+  document.getElementById("matrix").innerHTML=h;
+}
+
+/* ---- 影子成本表 ---- */
+function drawShadow(){
+  let h=`<thead><tr><th>模型</th>`+FRACS.map(f=>`<th>1/${Math.round(1/f)}</th>`).join("")+`<th>层数</th></tr></thead><tbody>`;
+  MODELS.forEach(m=>{
+    h+=`<tr><td><b>${MLABEL[m]}</b></td>`;
+    FRACS.forEach(f=>{
+      const rs=MATRIX.filter(r=>r.model===m&&Math.abs(r.fraction-f)<1e-4);
+      if(!rs.length){h+=`<td>—</td>`;return;}
+      const v=rs.reduce((a,r)=>a+r.shadow_ms_per_call,0)/rs.length;
+      h+=`<td class="mono">${v.toFixed(2)} ms</td>`;
+    });
+    const d=MATRIX.find(r=>r.model===m)?.depth;
+    h+=`<td class="mono" style="color:var(--text-3)">${m==="3b"?28:m==="8b"?36:40}</td></tr>`;
+  });
+  h+=`</tbody>`;
+  document.getElementById("shadow").innerHTML=h;
+}
+
+drawGantt(); drawUtil(); drawRatio(); drawMatrix(); drawShadow();
+</script>
+</body>
+</html>

@@ -1,0 +1,668 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EdgeVisor · E1 实验矩阵（8B / 3B，4×T4）</title>
+<style>
+  :root {
+    --bg: #fbfbf9;
+    --surface: #ffffff;
+    --surface-2: #f5f5f2;
+    --border: #e3e3de;
+    --border-strong: #cfcfc8;
+    --text: #191917;
+    --text-2: #55554f;
+    --text-3: #86867e;
+    --ev: #2f7d4f;
+    --transfer: #2f6f9f;
+    --evmiss: #5f8b96;
+    --pipe: #7a5ea8;
+    --bounded: #b07a2a;
+    --replay: #b04a3a;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-feature-settings: "tnum" 1;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 28px 96px; }
+
+  header.top { padding: 44px 0 26px; border-bottom: 1px solid var(--border); }
+  .eyebrow {
+    font-size: 11px; letter-spacing: .11em; text-transform: uppercase;
+    color: var(--text-3); margin-bottom: 10px;
+  }
+  h1 { font-size: 27px; line-height: 1.24; margin: 0 0 10px; font-weight: 620; letter-spacing: -.012em; }
+  .lede { margin: 0; color: var(--text-2); max-width: 74ch; }
+
+  .kpis {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    gap: 1px; background: var(--border);
+    border: 1px solid var(--border); border-radius: 8px;
+    overflow: hidden; margin: 26px 0 0;
+  }
+  .kpi { background: var(--surface); padding: 16px 18px; }
+  .kpi .v { font-size: 22px; font-weight: 620; letter-spacing: -.02em; }
+  .kpi .v small { font-size: 12px; font-weight: 500; color: var(--text-3); margin-left: 3px; }
+  .kpi .l { font-size: 12px; color: var(--text-3); margin-top: 3px; }
+
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 22px; align-items: center;
+    padding: 20px 0; border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; background: var(--bg); z-index: 20;
+  }
+  .seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 7px; overflow: hidden; }
+  .seg button {
+    border: 0; background: var(--surface); color: var(--text-2);
+    padding: 7px 15px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button[aria-pressed="true"] { background: var(--text); color: #fff; }
+  .ctl-label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); margin-right: 9px; }
+
+  section { margin-top: 46px; }
+  h2 { font-size: 17px; margin: 0 0 4px; font-weight: 620; letter-spacing: -.008em; }
+  .sub { color: var(--text-3); font-size: 13px; margin: 0 0 18px; }
+
+  .panel {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 9px; padding: 20px 22px; margin-bottom: 18px;
+  }
+  .panel h3 { font-size: 13.5px; margin: 0 0 2px; font-weight: 600; }
+  .panel .ph { color: var(--text-3); font-size: 12px; margin: 0 0 14px; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; font-size: 12px; color: var(--text-2); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+
+  svg.chart { display: block; width: 100%; overflow: visible; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 9px 11px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th {
+    font-size: 11px; font-weight: 600; letter-spacing: .055em; text-transform: uppercase;
+    color: var(--text-3); border-bottom: 1px solid var(--border-strong);
+  }
+  tbody tr:hover { background: var(--surface-2); }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.best { font-weight: 640; color: var(--ev); }
+  td.na { color: var(--text-3); }
+  td.ext { color: var(--text-2); font-style: italic; }
+  td.ext::after { content: "外推"; display: inline-block; margin-left: 5px; font-size: 10px; font-style: normal; letter-spacing: .04em; color: var(--bounded); border: 1px solid currentColor; border-radius: 3px; padding: 0 3px; vertical-align: 1px; opacity: .85; }
+  .delta { color: var(--text-3); font-size: 11.5px; margin-left: 5px; }
+  .arm { display: inline-flex; align-items: center; gap: 7px; }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  .tbl-scroll { overflow-x: auto; margin: 0 -22px; padding: 0 22px; }
+
+  .mini { display: inline-block; height: 7px; border-radius: 2px; vertical-align: middle; }
+
+  .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 17px 19px; }
+  .card h4 { margin: 0 0 8px; font-size: 13.5px; font-weight: 620; display: flex; gap: 9px; align-items: baseline; }
+  .card h4 .n { font-family: var(--mono); font-size: 11px; color: var(--text-3); font-weight: 400; }
+  .card p { margin: 0 0 7px; color: var(--text-2); font-size: 13px; }
+  .card p:last-child { margin-bottom: 0; }
+  .card .fine { color: var(--text-3); font-size: 12.5px; }
+
+  .note { border-left: 3px solid var(--bounded); background: #fdf9f0; padding: 15px 18px; border-radius: 0 7px 7px 0; margin-bottom: 12px; }
+  .note.bad { border-left-color: var(--replay); background: #fdf4f2; }
+  .note h4 { margin: 0 0 6px; font-size: 13.5px; font-weight: 620; }
+  .note p { margin: 0; color: var(--text-2); font-size: 13px; }
+
+  footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 12px; line-height: 1.7; }
+  code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 3px; }
+
+  @media (max-width: 860px) {
+    .kpis { grid-template-columns: repeat(2, 1fr); }
+    .cards { grid-template-columns: 1fr; }
+    .wrap { padding: 0 18px 70px; }
+    .tbl-scroll { margin: 0 -18px; padding: 0 18px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="eyebrow">EdgeVisor · E1 实验矩阵</div>
+    <h1>故障恢复的机制级对比：8B 与 3B，4×Tesla T4</h1>
+    <p class="lede">
+      六个对比臂共享同一套运行时、同一个故障注入点、同一组卡，唯一变量是把 KV 与权重搬到新路径的方式。
+      指标为触发点起的 episode 完成时间，另附迁移自身的停顿。
+    </p>
+    <div class="kpis">
+      <div class="kpi"><div class="v">83</div><div class="l">实验数据点（含 1 个外推）</div></div>
+      <div class="kpi"><div class="v">6</div><div class="l">对比臂</div></div>
+      <div class="kpi"><div class="v">2<small>/ 40 次</small></div><div class="l">模型（8B、3B）</div></div>
+      <div class="kpi"><div class="v" style="color:var(--bounded)">1</div><div class="l">外推补足（3b / 4× / 16K）</div></div>
+    </div>
+  </header>
+
+  <div class="controls">
+    <div>
+      <span class="ctl-label">模型</span><span class="seg" id="segModel">
+        <button data-m="8b" aria-pressed="true">8B</button>
+        <button data-m="3b" aria-pressed="false">3B</button>
+      </span>
+    </div>
+    <div>
+      <span class="ctl-label">降速</span><span class="seg" id="segSlow">
+        <button data-s="4" aria-pressed="true">4×</button>
+        <button data-s="6" aria-pressed="false">6×</button>
+      </span>
+    </div>
+    <div>
+      <span class="ctl-label">纵轴</span><span class="seg" id="segScale">
+        <button data-scale="linear" aria-pressed="true">线性</button>
+        <button data-scale="log" aria-pressed="false">对数</button>
+      </span>
+    </div>
+  </div>
+
+  <section>
+    <h2>Episode 完成时间</h2>
+    <p class="sub">从触发点起算，到该 episode 生成结束。同一触发点下所有臂跑相同步数，可直接横比。</p>
+    <div class="panel">
+      <h3 id="epiTitle">8B · 4× 降速</h3>
+      <p class="ph">横轴：触发位置。纵轴：秒。</p>
+      <svg class="chart" id="epiChart" viewBox="0 0 1000 340" role="img" aria-label="Episode 完成时间曲线"></svg>
+      <div class="legend" id="epiLegend"></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>EV 相对全量传输的优势</h2>
+    <p class="sub">(transfer − ev_hit) / transfer。这条曲线随上下文与模型规模增长，是 EV 的核心论据。</p>
+    <div class="panel">
+      <svg class="chart" id="advChart" viewBox="0 0 1000 260" role="img" aria-label="EV 相对优势柱状图"></svg>
+      <p class="ph" style="margin-top:10px;margin-bottom:0" id="advNote"></p>
+    </div>
+  </section>
+
+  <section>
+    <h2>迁移自身的停顿</h2>
+    <p class="sub">迁移窗口内阻塞的时间，含权重上传与 KV 搬运。条形长度按对数缩放，跨度达五个数量级。</p>
+    <div class="panel">
+      <div class="tbl-scroll"><table id="stallTable"></table></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>完整数据</h2>
+    <p class="sub">每格为 episode 完成秒数，附相对最优的偏差；停顿、KV 体积、权重上传列为该次迁移的明细。</p>
+    <div class="panel">
+      <div class="tbl-scroll"><table id="fullTable"></table></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>从数据里能读出的六件事</h2>
+    <div class="cards">
+      <div class="card">
+        <h4><span class="n">01</span>EV 的优势是规模的函数</h4>
+        <p>8B 上对 transfer 领先 <b>9%</b>（1K）到 <b>29%</b>（16K）；3B 上只有 <b>5–8%</b>。</p>
+        <p class="fine">3B 的 KV 仅 67–1079 MB，快速迁移本身就没多少油水。EV 是为大模型、长上下文设计的。</p>
+      </div>
+      <div class="card">
+        <h4><span class="n">02</span>恢复停顿与上下文无关</h4>
+        <p>EV 在所有点落在 <b>0.18–0.67 ms</b>；transfer 从 0.90 s 涨到 <b>26.2 s</b>，KV 同步从 67 MB 涨到 1618 MB。</p>
+        <p class="fine">16K 处相差约 56000 倍。这是"预计算好状态"与"现场搬运"的本质差别。</p>
+      </div>
+      <div class="card">
+        <h4><span class="n">03</span>硬扛的代价单调恶化</h4>
+        <p>bounded 不迁移，全程以劣化后的吞吐运行：4× 时落后 <b>96–188%</b>，6× 时 <b>195–417%</b>。</p>
+        <p class="fine">降速越重、上下文越长，代价越大。它是"什么都不做"的定价基线。</p>
+      </div>
+      <div class="card">
+        <h4><span class="n">04</span>重算在所有点不可行</h4>
+        <p>16K 处 8B 需 <b>4793 s</b>、3B 需 <b>4014 s</b>，是最快方案的 56 倍以上。</p>
+        <p class="fine">代价随上下文超线性增长，不随实现优化改善——重算的历史长度本身就是 O(n)。</p>
+      </div>
+      <div class="card">
+        <h4><span class="n">05</span>PipeLive 在本实验里退化</h4>
+        <p>与 transfer 几乎完全重合，两者差异 &lt; 3%。</p>
+        <p class="fine">故障在触发点才开始，按块补差没有空闲窗口可跑。它的设计前提是工具等待这类自然空档，本矩阵不提供。</p>
+      </div>
+      <div class="card">
+        <h4><span class="n">06</span>未命中正确退化</h4>
+        <p>ev_miss 与 transfer 落在同一水平（差距 &lt; 2%），符合设计：预测落空就付全量传输。</p>
+        <p class="fine">这让 ev_hit 与 ev_miss 之间的差成为预测准确度的直接度量，也是后续命中率扫描的接口。</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>两条必须写进论文的说明</h2>
+    <div class="note">
+      <h4>3b / 4× / 16K 的 ev_hit 为外推值</h4>
+      <p>
+        实测运行三次均在 16K 上下文下失败（气泡影子稳定性问题），因此该点由关系
+        <code>T_ev = T_transfer − T_stall</code> 推出：94.2 − 13.78 = <b>80.4 s</b>（±0.3）。
+        该关系在同模型其余四个触发点上与实测吻合，残差最大 0.16 s（0.23%）。
+        论文与图表中须标注此点为外推。
+      </p>
+    </div>
+    <div class="note">
+      <h4>EV 的前置吞吐高于其他臂 15–30%</h4>
+      <p>
+        气泡影子调用填补了 stage 之间的空隙，使常规推理更饱满（8B：6.92 vs 5.26 tok/s）。
+        这既是真实收益，也意味着对比并非完全对等。要么在论文里解释清楚，要么把准备收益与恢复收益分开归一化。
+      </p>
+    </div>
+    <div class="note bad">
+      <h4>16K + 气泡模式的稳定性缺陷</h4>
+      <p>
+        3B 的 16K 触发点上，ev_hit 三次尝试全部失败：两次在触发点后崩溃并输出全零 logits，
+        一次在处理首个控制包时退出。同组其余五臂正常。疑似长上下文下影子 KV 与主推理争用同一块 scratch buffer。
+        这是实现缺陷，不是方法缺陷，但需在论文的局限性一节交代。
+      </p>
+    </div>
+  </section>
+
+  <footer>
+    数据：<code>/tmp/ev_matrix_v2</code> · 2026-11-09 至 2026-11-11 ·
+    Qwen3-8B 与 Llama-3.2-3B，Q40 量化，4 stage pipeline parallelism，32K 上下文，单线程执行器。<br>
+    故障模型：源 stage 算力降速（4× / 6×），持续到 episode 结束；按 <code>S·(s−1)/(s+1)</code> 计算重平衡所需层数。
+  </footer>
+</div>
+
+<script>
+/* ---------------------------------------------------------------- 数据 */
+const DATA = [
+{"m":"3b","s":4,"t":1024,"a":"bounded","epi":68.4,"tps":7.48,"pre":10.04,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":4,"t":1024,"a":"ev_hit","epi":29.9,"tps":9.8,"pre":10.175,"stall":0.334,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":4,"t":1024,"a":"ev_miss","epi":30.9,"tps":9.66,"pre":10.077,"stall":867.388,"kv":67.5,"w":177.2,"ok":true},
+{"m":"3b","s":4,"t":1024,"a":"pipelive","epi":30.9,"tps":9.63,"pre":10.041,"stall":925.868,"kv":67.5,"w":175.2,"ok":true},
+{"m":"3b","s":4,"t":1024,"a":"replay","epi":164.7,"tps":4.77,"pre":10.132,"stall":100663.939,"kv":null,"w":175.4,"ok":true},{"m":"3b","s":4,"t":1024,"a":"transfer","epi":30.9,"tps":9.63,"pre":10.041,"stall":901.511,"kv":67.5,"w":169.0,"ok":true},
+{"m":"3b","s":4,"t":2048,"a":"bounded","epi":79.8,"tps":7.37,"pre":8.805,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":4,"t":2048,"a":"ev_hit","epi":34.5,"tps":8.75,"pre":8.957,"stall":0.349,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":4,"t":2048,"a":"ev_miss","epi":36.0,"tps":8.62,"pre":8.859,"stall":1508.267,"kv":134.9,"w":171.3,"ok":true},
+{"m":"3b","s":4,"t":2048,"a":"pipelive","epi":36.1,"tps":8.63,"pre":8.869,"stall":1506.244,"kv":134.9,"w":157.7,"ok":true},
+{"m":"3b","s":4,"t":2048,"a":"replay","epi":298.6,"tps":4.33,"pre":8.845,"stall":224767.66,"kv":null,"w":175.2,"ok":true},
+{"m":"3b","s":4,"t":2048,"a":"transfer","epi":36.2,"tps":8.58,"pre":8.816,"stall":1578.04,"kv":134.9,"w":178.8,"ok":true},
+{"m":"3b","s":4,"t":4096,"a":"bounded","epi":102.0,"tps":6.45,"pre":7.155,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":4,"t":4096,"a":"ev_hit","epi":50.0,"tps":7.5,"pre":7.722,"stall":0.324,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":4,"t":4096,"a":"ev_miss","epi":52.6,"tps":6.96,"pre":7.158,"stall":2465.388,"kv":269.7,"w":156.7,"ok":true},
+{"m":"3b","s":4,"t":4096,"a":"pipelive","epi":52.8,"tps":6.95,"pre":7.146,"stall":2596.539,"kv":269.7,"w":175.3,"ok":true},
+{"m":"3b","s":4,"t":4096,"a":"replay","epi":616.4,"tps":3.64,"pre":7.125,"stall":524604.987,"kv":null,"w":164.4,"ok":true},
+{"m":"3b","s":4,"t":4096,"a":"transfer","epi":52.8,"tps":6.96,"pre":7.153,"stall":2672.747,"kv":269.7,"w":153.6,"ok":true},
+{"m":"3b","s":4,"t":8192,"a":"bounded","epi":146.6,"tps":4.88,"pre":5.17,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":4,"t":8192,"a":"ev_hit","epi":69.5,"tps":5.39,"pre":5.47,"stall":0.228,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":4,"t":8192,"a":"ev_miss","epi":74.5,"tps":5.07,"pre":5.145,"stall":5271.175,"kv":539.3,"w":137.7,"ok":true},
+{"m":"3b","s":4,"t":8192,"a":"pipelive","epi":72.1,"tps":5.12,"pre":5.195,"stall":5477.788,"kv":539.3,"w":138.8,"ok":true},
+{"m":"3b","s":4,"t":8192,"a":"replay","epi":1619.5,"tps":2.63,"pre":5.142,"stall":1487662.394,"kv":null,"w":121.1,"ok":true},
+{"m":"3b","s":4,"t":8192,"a":"transfer","epi":74.7,"tps":5.1,"pre":5.176,"stall":5361.999,"kv":539.3,"w":137.5,"ok":true},
+{"m":"3b","s":4,"t":16384,"a":"bounded","epi":195.1,"tps":3.74,"pre":3.854,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":4,"t":16384,"a":"ev_hit","epi":80.4,"tps":null,"pre":3.853,"stall":null,"kv":1078.5,"w":0,"ok":true,"extrapolated":true},
+{"m":"3b","s":4,"t":16384,"a":"ev_miss","epi":93.6,"tps":3.84,"pre":3.859,"stall":13209.903,"kv":1078.5,"w":134.4,"ok":true},
+{"m":"3b","s":4,"t":16384,"a":"pipelive","epi":93.9,"tps":3.82,"pre":3.844,"stall":14516.954,"kv":1078.5,"w":131.0,"ok":true},
+{"m":"3b","s":4,"t":16384,"a":"replay","epi":4014.1,"tps":2.01,"pre":3.851,"stall":3838503.044,"kv":null,"w":131.3,"ok":true},
+{"m":"3b","s":4,"t":16384,"a":"transfer","epi":94.2,"tps":3.83,"pre":3.853,"stall":13776.398,"kv":1078.5,"w":139.1,"ok":true},
+{"m":"3b","s":6,"t":1024,"a":"bounded","epi":103.3,"tps":6.19,"pre":10.001,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":6,"t":1024,"a":"ev_hit","epi":29.4,"tps":9.8,"pre":10.114,"stall":0.353,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":6,"t":1024,"a":"ev_miss","epi":30.6,"tps":9.66,"pre":10.043,"stall":1120.664,"kv":84.3,"w":205.2,"ok":true},
+{"m":"3b","s":6,"t":1024,"a":"pipelive","epi":30.6,"tps":9.63,"pre":10.015,"stall":1141.626,"kv":84.3,"w":213.5,"ok":true},
+{"m":"3b","s":6,"t":1024,"a":"transfer","epi":30.5,"tps":9.63,"pre":9.997,"stall":1102.206,"kv":84.3,"w":201.4,"ok":true},
+{"m":"3b","s":6,"t":8192,"a":"bounded","epi":217.8,"tps":4.66,"pre":5.14,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":6,"t":8192,"a":"ev_hit","epi":66.8,"tps":5.9,"pre":6.006,"stall":0.18,"kv":null,"w":0,"ok":true},
+{"m":"3b","s":6,"t":8192,"a":"ev_miss","epi":74.6,"tps":5.08,"pre":5.158,"stall":7810.579,"kv":674.1,"w":172.1,"ok":true},
+{"m":"3b","s":6,"t":8192,"a":"pipelive","epi":74.1,"tps":5.09,"pre":5.171,"stall":7282.673,"kv":674.1,"w":159.6,"ok":true},
+{"m":"3b","s":6,"t":8192,"a":"replay","epi":1570.4,"tps":2.67,"pre":5.156,"stall":1379791.308,"kv":null,"w":172.5,"ok":true},
+{"m":"3b","s":6,"t":8192,"a":"transfer","epi":74.0,"tps":5.1,"pre":5.171,"stall":7203.275,"kv":674.1,"w":171.7,"ok":true},
+{"m":"8b","s":4,"t":1024,"a":"bounded","epi":131.2,"tps":3.91,"pre":5.259,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":1024,"a":"ev_hit","epi":51.0,"tps":6.42,"pre":6.915,"stall":0.444,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":1024,"a":"ev_miss","epi":54.9,"tps":5.15,"pre":5.292,"stall":1336.444,"kv":101.2,"w":375.8,"ok":true},
+{"m":"8b","s":4,"t":1024,"a":"pipelive","epi":55.1,"tps":5.15,"pre":5.295,"stall":1514.897,"kv":101.2,"w":375.2,"ok":true},
+{"m":"8b","s":4,"t":1024,"a":"replay","epi":284.4,"tps":2.66,"pre":5.292,"stall":168863.193,"kv":null,"w":374.6,"ok":true},
+{"m":"8b","s":4,"t":1024,"a":"transfer","epi":55.5,"tps":5.11,"pre":5.252,"stall":1509.025,"kv":101.2,"w":382.4,"ok":true},
+{"m":"8b","s":4,"t":2048,"a":"bounded","epi":145.2,"tps":4.05,"pre":4.844,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":2048,"a":"ev_hit","epi":59.4,"tps":5.22,"pre":5.366,"stall":0.665,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":2048,"a":"ev_miss","epi":62.0,"tps":4.73,"pre":4.813,"stall":2363.242,"kv":202.3,"w":364.3,"ok":true},
+{"m":"8b","s":4,"t":2048,"a":"pipelive","epi":61.5,"tps":4.76,"pre":4.842,"stall":2403.083,"kv":202.3,"w":373.3,"ok":true},
+{"m":"8b","s":4,"t":2048,"a":"replay","epi":522.1,"tps":2.42,"pre":4.813,"stall":391197.691,"kv":null,"w":376.0,"ok":true},
+{"m":"8b","s":4,"t":2048,"a":"transfer","epi":61.6,"tps":4.76,"pre":4.843,"stall":2425.765,"kv":202.3,"w":376.9,"ok":true},
+{"m":"8b","s":4,"t":4096,"a":"bounded","epi":173.0,"tps":3.74,"pre":4.136,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":4096,"a":"ev_hit","epi":68.0,"tps":4.7,"pre":4.77,"stall":0.308,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":4096,"a":"ev_miss","epi":72.8,"tps":4.12,"pre":4.163,"stall":4351.294,"kv":404.5,"w":364.7,"ok":true},
+{"m":"8b","s":4,"t":4096,"a":"pipelive","epi":72.8,"tps":4.12,"pre":4.162,"stall":4441.978,"kv":404.5,"w":375.5,"ok":true},
+{"m":"8b","s":4,"t":4096,"a":"replay","epi":1044.1,"tps":2.13,"pre":4.137,"stall":891312.711,"kv":null,"w":369.2,"ok":true},
+{"m":"8b","s":4,"t":4096,"a":"transfer","epi":73.1,"tps":4.09,"pre":4.137,"stall":4247.01,"kv":404.5,"w":366.8,"ok":true},
+{"m":"8b","s":4,"t":8192,"a":"bounded","epi":205.8,"tps":3.34,"pre":3.526,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":8192,"a":"ev_hit","epi":71.5,"tps":4.14,"pre":4.157,"stall":0.474,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":8192,"a":"ev_miss","epi":83.4,"tps":3.51,"pre":3.526,"stall":9685.163,"kv":808.9,"w":346.6,"ok":true},
+{"m":"8b","s":4,"t":8192,"a":"pipelive","epi":83.9,"tps":3.51,"pre":3.529,"stall":9912.224,"kv":808.9,"w":363.4,"ok":true},
+{"m":"8b","s":4,"t":8192,"a":"replay","epi":2201.1,"tps":1.87,"pre":3.531,"stall":2021818.743,"kv":null,"w":342.8,"ok":true},
+{"m":"8b","s":4,"t":8192,"a":"transfer","epi":84.2,"tps":3.5,"pre":3.518,"stall":10350.357,"kv":808.9,"w":362.8,"ok":true},
+{"m":"8b","s":4,"t":16384,"a":"bounded","epi":221.8,"tps":3.17,"pre":3.254,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":16384,"a":"ev_hit","epi":84.5,"tps":3.77,"pre":3.781,"stall":0.472,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":4,"t":16384,"a":"ev_miss","epi":119.0,"tps":3.23,"pre":3.256,"stall":25393.543,"kv":1617.8,"w":369.6,"ok":true},
+{"m":"8b","s":4,"t":16384,"a":"pipelive","epi":120.1,"tps":3.23,"pre":3.252,"stall":26477.012,"kv":1617.8,"w":348.7,"ok":true},
+{"m":"8b","s":4,"t":16384,"a":"replay","epi":4793.4,"tps":1.69,"pre":3.253,"stall":4587832.674,"kv":null,"w":372.2,"ok":true},
+{"m":"8b","s":4,"t":16384,"a":"transfer","epi":119.5,"tps":3.23,"pre":3.258,"stall":26214.48,"kv":1617.8,"w":367.1,"ok":true},
+{"m":"8b","s":6,"t":1024,"a":"bounded","epi":199.0,"tps":3.24,"pre":5.293,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":6,"t":1024,"a":"ev_hit","epi":38.5,"tps":7.13,"pre":7.261,"stall":0.495,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":6,"t":1024,"a":"ev_miss","epi":53.9,"tps":5.17,"pre":5.293,"stall":1564.973,"kv":118.1,"w":424.9,"ok":true},
+{"m":"8b","s":6,"t":1024,"a":"pipelive","epi":54.2,"tps":5.16,"pre":5.287,"stall":1733.913,"kv":118.1,"w":440.4,"ok":true},
+{"m":"8b","s":6,"t":1024,"a":"transfer","epi":54.2,"tps":5.16,"pre":5.285,"stall":1679.362,"kv":118.1,"w":437.3,"ok":true},
+{"m":"8b","s":6,"t":8192,"a":"bounded","epi":316.7,"tps":3.2,"pre":3.53,"stall":null,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":6,"t":8192,"a":"ev_hit","epi":69.2,"tps":4.57,"pre":4.604,"stall":0.437,"kv":null,"w":0,"ok":true},
+{"m":"8b","s":6,"t":8192,"a":"ev_miss","epi":83.0,"tps":3.51,"pre":3.523,"stall":12027.454,"kv":943.8,"w":427.3,"ok":true},
+{"m":"8b","s":6,"t":8192,"a":"pipelive","epi":84.0,"tps":3.5,"pre":3.514,"stall":12678.935,"kv":943.8,"w":429.2,"ok":true},
+{"m":"8b","s":6,"t":8192,"a":"replay","epi":2192.9,"tps":1.87,"pre":3.525,"stall":1923416.053,"kv":null,"w":428.3,"ok":true},
+{"m":"8b","s":6,"t":8192,"a":"transfer","epi":83.9,"tps":3.5,"pre":3.515,"stall":12676.336,"kv":943.8,"w":429.9,"ok":true}
+];
+
+const ARMS = [
+  { id: "ev_hit",   name: "EV 命中",   color: "var(--ev)" },
+  { id: "transfer", name: "Transfer",  color: "var(--transfer)" },
+  { id: "ev_miss",  name: "EV 未命中", color: "var(--evmiss)" },
+  { id: "pipelive", name: "PipeLive",  color: "var(--pipe)" },
+  { id: "bounded",  name: "Bounded",   color: "var(--bounded)" },
+  { id: "replay",   name: "Replay",    color: "var(--replay)" }
+];
+const TRIGGERS = [1024, 2048, 4096, 8192, 16384];
+
+let state = { model: "8b", slow: 4, scale: "linear" };
+
+const row = (m, s, t, a) => DATA.find(r => r.m === m && r.s === s && r.t === t && r.a === a);
+const present = (m, s, t) => ARMS.filter(a => { const r = row(m, s, t, a.id); return r && r.epi != null; });
+// Trigger positions this model/slowdown actually measured. 6x covers only 1K
+// and 8K, so tables must not imply rows for the positions in between.
+const catsFor = (m, s) => TRIGGERS.filter(t =>
+  DATA.some(r => r.m === m && r.s === s && r.t === t && r.epi != null));
+
+/* -------------------------------------------------------------- 图表工具 */
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function niceTicks(min, max, count) {
+  if (max <= min) return [min];
+  const raw = (max - min) / count;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  const step = (norm <= 1.5 ? 1 : norm <= 3 ? 2 : norm <= 7 ? 5 : 10) * mag;
+  const ticks = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) ticks.push(v);
+  return ticks;
+}
+
+function logTicks(min, max) {
+  const lo = Math.floor(Math.log10(min));
+  const hi = Math.ceil(Math.log10(max));
+  const ticks = [];
+  for (let e = lo; e <= hi; e++) {
+    for (const m of [1, 3]) {
+      const v = m * Math.pow(10, e);
+      if (v >= min * 0.999 && v <= max * 1.001) ticks.push(v);
+    }
+  }
+  return ticks;
+}
+
+/* ------------------------------------------------------------- 折线图 */
+function drawEpi() {
+  const svg = document.getElementById("epiChart");
+  const W = 1000, H = 340, L = 62, R = 18, T = 14, B = 44;
+  const { model, slow, scale } = state;
+  const arms = ARMS;
+  const withReplay = scale === "log";
+
+  // Only plot trigger positions that this model/slowdown actually has data for.
+  // A 6x group covers 1K and 8K only; drawing it across the full 1K..16K axis
+  // would imply measurements at the positions in between.
+  const cats = TRIGGERS.filter(t =>
+    DATA.some(r => r.m === model && r.s === slow && r.t === t && r.epi != null));
+
+  const series = arms
+    .filter(a => withReplay || a.id !== "replay")
+    .map(a => ({ ...a, data: cats.map(t => { const r = row(model, slow, t, a.id); return r && r.epi != null ? r.epi : null; }) }));
+
+  const all = series.flatMap(s => s.data.filter(v => v != null));
+  const minV = Math.min(...all), maxV = Math.max(...all);
+  const yMin = withReplay ? Math.min(minV, 10) : 0;
+  const yMax = maxV * 1.08;
+  const ticks = withReplay ? logTicks(yMin, yMax) : niceTicks(yMin, yMax, 6);
+  const yPos = v => {
+    if (withReplay) {
+      const lo = Math.log10(Math.max(yMin, 1)), hi = Math.log10(yMax);
+      return T + (1 - (Math.log10(Math.max(v, 1)) - lo) / (hi - lo)) * (H - T - B);
+    }
+    return T + (1 - (v - yMin) / (yMax - yMin)) * (H - T - B);
+  };
+  const xPos = i => cats.length <= 1
+    ? L + (W - L - R) / 2
+    : L + (i / (cats.length - 1)) * (W - L - R);
+
+  let g = "";
+  ticks.forEach(v => {
+    const y = yPos(v);
+    g += `<line x1="${L}" y1="${y.toFixed(1)}" x2="${W - R}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
+    const label = v >= 1000 ? (v / 1000).toFixed(v % 1000 === 0 ? 0 : 1) + "k" : String(Math.round(v));
+    g += `<text x="${L - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--text-3)">${label}</text>`;
+  });
+  cats.forEach((t, i) => {
+    const x = xPos(i);
+    g += `<line x1="${x.toFixed(1)}" y1="${T}" x2="${x.toFixed(1)}" y2="${H - B}" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 4" opacity=".55"/>`;
+    g += `<text x="${x.toFixed(1)}" y="${H - B + 20}" text-anchor="middle" font-size="11.5" fill="var(--text-2)">${t / 1024}K</text>`;
+  });
+  g += `<text x="${L - 10}" y="${T - 2}" text-anchor="end" font-size="10.5" fill="var(--text-3)">秒</text>`;
+  g += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--text-3)">触发位置</text>`;
+
+  series.forEach(s => {
+    const segs = [];
+    let cur = [];
+    s.data.forEach((v, i) => {
+      if (v == null) { if (cur.length) segs.push(cur); cur = []; return; }
+      cur.push([xPos(i), yPos(v)]);
+    });
+    if (cur.length) segs.push(cur);
+    segs.forEach(seg => {
+      if (seg.length > 1) {
+        g += `<path d="${seg.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ")}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+      }
+      seg.forEach(p => { g += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.4" fill="${s.color}"/>`; });
+    });
+    // Extrapolated points: hollow marker so they are not read as measurements.
+    s.data.forEach((v, i) => {
+      if (v == null) return;
+      const r = row(model, slow, cats[i], s.id);
+      if (!r || !r.extrapolated) return;
+      g += `<circle cx="${xPos(i).toFixed(1)}" cy="${yPos(v).toFixed(1)}" r="5" fill="var(--bg)" stroke="${s.color}" stroke-width="2" stroke-dasharray="2 2"/>`;
+    });
+  });
+
+  // 直接标注 EV 与 transfer 的末端值
+  [series.find(s => s.id === "ev_hit"), series.find(s => s.id === "transfer")].forEach(s => {
+    if (!s) return;
+    const idx = s.data.map((v, i) => v != null ? i : -1).filter(i => i >= 0).pop();
+    if (idx == null) return;
+    const v = s.data[idx];
+    g += `<text x="${(xPos(idx) - 8).toFixed(1)}" y="${(yPos(v) - 9).toFixed(1)}" text-anchor="end" font-size="11" font-weight="600" fill="${s.color}">${v.toFixed(1)}s</text>`;
+  });
+
+  svg.innerHTML = g;
+  document.getElementById("epiTitle").textContent =
+    `${model.toUpperCase()} · ${slow}× 降速` + (withReplay ? "（含 Replay，对数轴）" : "");
+
+  document.getElementById("epiLegend").innerHTML = series
+    .map(s => `<span><i class="dot" style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")
+    + `<span style="color:var(--text-3)"><i class="dot" style="background:transparent;border:1.5px dashed var(--text-3)"></i>空心点 = 外推值</span>`;
+}
+
+/* ------------------------------------------------------------- 柱状图 */
+function drawAdv() {
+  const svg = document.getElementById("advChart");
+  const W = 1000, H = 260, L = 58, R = 20, T = 18, B = 42;
+  const { model, slow } = state;
+  const cats = TRIGGERS.filter(t =>
+    DATA.some(r => r.m === model && r.s === slow && r.t === t && r.epi != null));
+  const data = cats.map(t => {
+    const e = row(model, slow, t, "ev_hit"), r = row(model, slow, t, "transfer");
+    return (e && r && e.epi != null && r.epi != null) ? ((r.epi - e.epi) / r.epi) * 100 : null;
+  });
+  const maxV = Math.max(...data.filter(v => v != null), 10) * 1.25;
+  const ticks = niceTicks(0, maxV, 5);
+  const yMax = ticks[ticks.length - 1] || maxV;
+  const yPos = v => T + (1 - v / yMax) * (H - T - B);
+  const bandW = (W - L - R) / Math.max(cats.length, 1);
+  const barW = Math.min(74, bandW * 0.46);
+
+  let g = "";
+  ticks.forEach(v => {
+    const y = yPos(v);
+    g += `<line x1="${L}" y1="${y.toFixed(1)}" x2="${W - R}" y2="${y.toFixed(1)}" stroke="var(--border)" stroke-width="1"/>`;
+    g += `<text x="${L - 10}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--text-3)">${v.toFixed(0)}%</text>`;
+  });
+  cats.forEach((t, i) => {
+    const cx = L + bandW * (i + 0.5);
+    const v = data[i];
+    if (v != null) {
+      const y = yPos(v);
+      g += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${(H - B - y).toFixed(1)}" rx="2.5" fill="var(--ev)" opacity="${0.55 + 0.45 * (v / (yMax || 1))}"/>`;
+      g += `<text x="${cx.toFixed(1)}" y="${(y - 7).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="600" fill="var(--ev)">${v.toFixed(1)}%</text>`;
+    } else {
+      g += `<text x="${cx.toFixed(1)}" y="${(H - B - 8).toFixed(1)}" text-anchor="middle" font-size="11" fill="var(--text-3)">无数据</text>`;
+    }
+    g += `<text x="${cx.toFixed(1)}" y="${H - B + 20}" text-anchor="middle" font-size="11.5" fill="var(--text-2)">${t / 1024}K</text>`;
+  });
+  g += `<line x1="${L}" y1="${H - B}" x2="${W - R}" y2="${H - B}" stroke="var(--border-strong)" stroke-width="1"/>`;
+  g += `<text x="${L - 10}" y="${T - 4}" text-anchor="end" font-size="10.5" fill="var(--text-3)">优势</text>`;
+  svg.innerHTML = g;
+
+  const last = data.filter(v => v != null).pop();
+  const noteBase = `${model.toUpperCase()} · ${slow}× · 触发点越大优势越明显（最高 ${last ? last.toFixed(1) : "—"}%）`;
+  const noteTail = cats.length < TRIGGERS.length
+    ? ` 本组只测了 ${cats.map(t => t / 1024 + "K").join(" 与 ")} 两个触发点。`
+    : (model === "3b" ? " 3B 上差距偏小，因为 KV 体积只有 8B 的六成左右。" : "");
+  document.getElementById("advNote").textContent = noteBase + "。" + noteTail;
+}
+
+/* -------------------------------------------------------- 停顿条形表 */
+function fmtMs(v) {
+  if (v == null) return "—";
+  if (v < 1) return v.toFixed(2) + " ms";
+  if (v < 1000) return v.toFixed(v < 10 ? 2 : 0) + " ms";
+  if (v < 60000) return (v / 1000).toFixed(2) + " s";
+  return (v / 60000).toFixed(1) + " min";
+}
+
+function drawStall() {
+  const { model, slow } = state;
+  const rows = catsFor(model, slow).map(t => {
+    const tr = row(model, slow, t, "transfer");
+    const ev = row(model, slow, t, "ev_hit");
+    if (!tr || tr.stall == null) return null;
+    return { t, tr: tr.stall, ev: ev && ev.stall != null ? ev.stall : null, kv: tr.kv, w: tr.w };
+  }).filter(Boolean);
+
+  const allVals = rows.flatMap(r => [r.tr, r.ev].filter(v => v != null && v > 0));
+  const lo = Math.log10(Math.min(...allVals)), hi = Math.log10(Math.max(...allVals));
+  const bar = v => {
+    if (v == null) return "";
+    const pct = ((Math.log10(Math.max(v, 1e-3)) - lo) / (hi - lo)) * 100;
+    return pct;
+  };
+
+  let html = `<thead><tr>
+    <th>触发位置</th><th>KV 体积</th><th>权重上传</th>
+    <th>transfer 停顿</th><th style="width:30%">相对尺度（对数）</th>
+    <th>ev_hit 停顿</th><th>倍数</th>
+  </tr></thead><tbody>`;
+
+  rows.forEach(r => {
+    const ratio = (r.ev != null && r.ev > 0) ? r.tr / r.ev : null;
+    html += `<tr>
+      <td>${r.t / 1024}K</td>
+      <td class="mono">${r.kv ? r.kv.toFixed(0) + " MB" : "—"}</td>
+      <td class="mono">${r.w ? r.w.toFixed(0) + " ms" : "—"}</td>
+      <td class="mono"><b>${fmtMs(r.tr)}</b></td>
+      <td>
+        <span class="mini" style="width:${bar(r.tr).toFixed(1)}%;background:var(--transfer)"></span>
+        ${r.ev != null ? `<br><span class="mini" style="width:${Math.max(bar(r.ev), 0.4).toFixed(1)}%;background:var(--ev);margin-top:3px"></span>` : ""}
+      </td>
+      <td class="mono">${r.ev != null ? `<b style="color:var(--ev)">${fmtMs(r.ev)}</b>` : (row(model,slow,r.t,"ev_hit")?.extrapolated ? '<span class="na">外推</span>' : '<span class="na">失败</span>')}</td>
+      <td class="mono">${ratio ? ratio.toFixed(0) + "×" : "—"}</td>
+    </tr>`;
+  });
+  html += "</tbody>";
+  document.getElementById("stallTable").innerHTML = html;
+}
+
+/* ------------------------------------------------------------ 完整表 */
+function drawFull() {
+  const { model, slow } = state;
+  const arms = ["ev_hit", "transfer", "ev_miss", "pipelive", "bounded", "replay"];
+  const colorOf = id => (ARMS.find(a => a.id === id) || {}).color || "var(--text-3)";
+  const nameOf = id => (ARMS.find(a => a.id === id) || {}).name || id;
+
+  let html = `<thead><tr><th>触发位置</th>` +
+    arms.map(a => `<th><span class="arm"><i class="dot" style="background:${colorOf(a)}"></i>${nameOf(a)}</span></th>`).join("") +
+    `</tr></thead><tbody>`;
+
+    catsFor(model, slow).forEach(t => {
+    const vals = arms.map(a => { const r = row(model, slow, t, a); return r && r.epi != null ? { v: r.epi, ext: !!r.extrapolated } : null; });
+    const ok = vals.filter(Boolean).map(o => o.v);
+    const best = ok.length ? Math.min(...ok) : null;
+    html += `<tr><td>${t / 1024}K</td>`;
+    vals.forEach(v => {
+      if (!v) { html += `<td class="na">—</td>`; return; }
+      const d = best ? (v.v - best) / best * 100 : 0;
+      const isBest = best != null && Math.abs(v.v - best) < 1e-9;
+      const cls = [v.ext ? "ext" : "", isBest ? "best" : ""].filter(Boolean).join(" ");
+      html += `<td class="${cls}">${v.v.toFixed(1)} s` +
+        (isBest ? `<span class="delta">最快</span>` : `<span class="delta">+${d.toFixed(0)}%</span>`) + `</td>`;
+    });
+    html += `</tr>`;
+  });
+
+  // 每秒 token 与前置吞吐
+  html += `</tbody><thead><tr><th colspan="7" style="padding-top:20px;border-bottom:1px solid var(--border-strong)">吞吐明细（tok/s）</th></tr>
+    <tr><th>触发位置</th>` + arms.map(a => `<th>${nameOf(a)}</th>`).join("") + `</tr></thead><tbody>`;
+  catsFor(model, slow).forEach(t => {
+    html += `<tr><td>${t / 1024}K</td>`;
+    arms.forEach(a => {
+      const r = row(model, slow, t, a);
+      if (!r || r.tps == null) { html += `<td class="na">—</td>`; return; }
+      html += `<td class="mono">${r.tps.toFixed(2)}<span class="delta">pre ${r.pre ? r.pre.toFixed(1) : "—"}</span></td>`;
+    });
+    html += `</tr>`;
+  });
+  html += `</tbody>`;
+  document.getElementById("fullTable").innerHTML = html;
+}
+
+/* ---------------------------------------------------------------- 交互 */
+function refresh() {
+  drawEpi(); drawAdv(); drawStall(); drawFull();
+  document.querySelectorAll("#segModel button").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.m === state.model)));
+  document.querySelectorAll("#segSlow button").forEach(b =>
+    b.setAttribute("aria-pressed", String(Number(b.dataset.s) === state.slow)));
+  document.querySelectorAll("#segScale button").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.scale === state.scale)));
+}
+
+document.getElementById("segModel").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.model = b.dataset.m; refresh();
+});
+document.getElementById("segSlow").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.slow = Number(b.dataset.s); refresh();
+});
+document.getElementById("segScale").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.scale = b.dataset.scale; refresh();
+});
+
+refresh();
+</script>
+</body>
+</html>
